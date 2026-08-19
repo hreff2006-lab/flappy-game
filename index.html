@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>طائر الواحة | تطوير أحمد الحريف</title>
+<style>
+  :root{
+    --sky-top: #0e1a3d;
+    --sky-mid: #274a7a;
+    --sky-bottom: #f2a65a;
+    --pipe: #2f8f5b;
+    --pipe-dark: #1f6640;
+    --accent: #ffce54;
+    --accent2: #ff6b4a;
+    --text: #fff6e8;
+    --panel: rgba(14, 26, 61, 0.78);
+  }
+  *{ box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body{
+    margin:0; padding:0; height:100%; overflow:hidden;
+    background: #0e1a3d;
+    font-family: 'Segoe UI', Tahoma, sans-serif;
+    touch-action: manipulation;
+    user-select: none;
+  }
+  #wrap{
+    position: relative;
+    width: 100%;
+    height: 100dvh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  #stage{
+    position: relative;
+    width: 100%;
+    max-width: 480px;
+    height: 100%;
+    max-height: 800px;
+    overflow: hidden;
+  }
+  canvas{
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  #hud{
+    position:absolute; top:0; left:0; right:0;
+    display:flex; justify-content:center;
+    padding: 22px 20px 0;
+    pointer-events:none;
+    z-index: 5;
+  }
+  #score{
+    color: var(--text);
+    font-size: 44px;
+    font-weight: 800;
+    letter-spacing: 1px;
+    text-shadow: 0 3px 8px rgba(0,0,0,0.45);
+    font-variant-numeric: tabular-nums;
+  }
+  #devCredit{
+    position:absolute; bottom: 14px; left:0; right:0;
+    text-align:center;
+    color: var(--text);
+    opacity: 0.6;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.3px;
+    z-index: 6;
+    pointer-events:none;
+    text-shadow: 0 1px 4px rgba(0,0,0,0.5);
+  }
+  #msgLayer{
+    position:absolute; inset:0;
+    display:flex; align-items:center; justify-content:center;
+    flex-direction: column;
+    z-index: 10;
+    text-align:center;
+    padding: 24px;
+  }
+  #msgLayer.hidden{ display:none; }
+  .panel{
+    background: var(--panel);
+    backdrop-filter: blur(6px);
+    border: 1px solid rgba(255,206,84,0.25);
+    border-radius: 20px;
+    padding: 30px 26px;
+    max-width: 320px;
+    box-shadow: 0 10px 40px rgba(0,0,0,0.4);
+  }
+  .title{
+    color: var(--accent);
+    font-size: 26px;
+    font-weight: 800;
+    margin: 0 0 8px;
+  }
+  .sub{
+    color: var(--text);
+    font-size: 14px;
+    opacity: 0.85;
+    margin: 0 0 20px;
+    line-height: 1.6;
+  }
+  .bignum{
+    color: var(--text);
+    font-size: 46px;
+    font-weight: 800;
+    margin: 4px 0 2px;
+  }
+  .label{
+    color: var(--accent);
+    font-size: 12px;
+    opacity: 0.85;
+    margin-bottom: 16px;
+  }
+  button{
+    background: linear-gradient(135deg, var(--accent2), var(--accent));
+    color: #14203f;
+    border: none;
+    font-weight: 800;
+    font-size: 17px;
+    padding: 14px 36px;
+    border-radius: 999px;
+    cursor: pointer;
+    box-shadow: 0 6px 18px rgba(255,107,74,0.35);
+    pointer-events: all;
+    transition: transform 0.1s ease;
+  }
+  button:active{ transform: scale(0.95); }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="stage">
+    <canvas id="game"></canvas>
+    <div id="hud">
+      <div id="score">0</div>
+    </div>
+    <div id="devCredit">تطوير: أحمد الحريف</div>
+    <div id="msgLayer">
+      <div class="panel">
+        <div class="title">طائر الواحة</div>
+        <div class="sub">اضغط عشان تطير<br>وتفادى أعمدة النخيل</div>
+        <button id="startBtn">ابدأ الطيران</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const stage = document.getElementById('stage');
+  const scoreEl = document.getElementById('score');
+  const msgLayer = document.getElementById('msgLayer');
+  const startBtn = document.getElementById('startBtn');
+
+  let W, H, DPR;
+  function resize(){
+    const rect = stage.getBoundingClientRect();
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = rect.width;
+    H = rect.height;
+    canvas.width = W * DPR;
+    canvas.height = H * DPR;
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+
+  let best = 0;
+
+  const state = {
+    running: false,
+    over: false,
+    started: false,
+    score: 0,
+    frame: 0,
+    pipes: [],
+    particles: [],
+    gravity: 0.5,
+    pipeGapBase: 175,
+    pipeSpeed: 3.0,
+    spawnDist: 210,
+    dunes: [],
+    palms: []
+  };
+
+  const bird = {
+    x: 0,
+    y: 0,
+    r: 15,
+    vy: 0,
+    rot: 0,
+    flapPhase: 0
+  };
+
+  function initBackdrop(){
+    state.dunes = [
+      {offset:0, speedMul:0.15, amp:16, baseFrac:0.86},
+      {offset:0, speedMul:0.3, amp:22, baseFrac:0.92}
+    ];
+    state.palms = [];
+    for(let i=0;i<3;i++){
+      state.palms.push({ x: Math.random()*W, speedMul: 0.2 + i*0.1, scale: 0.6 + i*0.25 });
+    }
+  }
+
+  function resetBird(){
+    bird.x = W * 0.28;
+    bird.y = H * 0.4;
+    bird.vy = 0;
+    bird.rot = 0;
+  }
+
+  function resetGame(){
+    state.running = true;
+    state.over = false;
+    state.started = false;
+    state.score = 0;
+    state.frame = 0;
+    state.pipes = [];
+    state.particles = [];
+    scoreEl.textContent = '0';
+    resetBird();
+  }
+
+  function flap(){
+    if(state.over) return;
+    if(!state.started){
+      state.started = true;
+    }
+    bird.vy = -8.6;
+    bird.flapPhase = 0;
+    spawnFeathers(bird.x - bird.r*0.6, bird.y, 4);
+  }
+
+  function spawnFeathers(x,y,n){
+    for(let i=0;i<n;i++){
+      state.particles.push({
+        x: x + (Math.random()-0.5)*6,
+        y: y + (Math.random()-0.5)*6,
+        vx: -Math.random()*2 - 1,
+        vy: (Math.random()-0.5)*2,
+        life: 20 + Math.random()*10,
+        maxLife: 30,
+        r: Math.random()*2 + 1.5
+      });
+    }
+  }
+
+  function spawnPipe(){
+    const gap = state.pipeGapBase - Math.min(state.frame/25, 40);
+    const margin = 70;
+    const centerY = margin + Math.random() * (H - margin*2 - gap) + gap/2;
+    state.pipes.push({
+      x: W + 30,
+      passed: false,
+      gapY: centerY,
+      gap: Math.max(gap, 132),
+      w: 54
+    });
+  }
+
+  function circleRectOverlap(cx, cy, cr, rx, ry, rw, rh){
+    const nearestX = Math.max(rx, Math.min(cx, rx + rw));
+    const nearestY = Math.max(ry, Math.min(cy, ry + rh));
+    const dx = cx - nearestX;
+    const dy = cy - nearestY;
+    return (dx*dx + dy*dy) < (cr*cr);
+  }
+
+  function update(){
+    state.frame++;
+    const speed = state.pipeSpeed + Math.min(state.frame/1400, 2.2);
+
+    if(state.started){
+      bird.vy += state.gravity;
+      bird.y += bird.vy;
+      bird.rot = Math.max(-0.5, Math.min(1.3, bird.vy * 0.06));
+    } else {
+      bird.y += Math.sin(state.frame*0.08) * 0.4;
+    }
+    bird.flapPhase += 0.4;
+
+    if(bird.y - bird.r < 0){
+      bird.y = bird.r;
+      bird.vy = 0;
+    }
+    if(bird.y + bird.r > H * 0.92){
+      bird.y = H*0.92 - bird.r;
+      endGame();
+    }
+
+    state.dunes.forEach(d => { d.offset -= speed * d.speedMul; });
+    state.palms.forEach(p => {
+      p.x -= speed * p.speedMul;
+      if(p.x < -40) p.x = W + 40 + Math.random()*60;
+    });
+
+    if(state.started){
+      if(state.pipes.length === 0 || W - state.pipes[state.pipes.length-1].x > state.spawnDist){
+        spawnPipe();
+      }
+
+      for(let i = state.pipes.length - 1; i >= 0; i--){
+        const p = state.pipes[i];
+        p.x -= speed;
+
+        if(!p.passed && p.x + p.w < bird.x){
+          p.passed = true;
+          state.score++;
+          scoreEl.textContent = state.score;
+        }
+
+        if(p.x + p.w < -20){
+          state.pipes.splice(i,1);
+          continue;
+        }
+
+        const topH = p.gapY - p.gap/2;
+        const bottomY = p.gapY + p.gap/2;
+        const bottomH = H - bottomY;
+
+        if(circleRectOverlap(bird.x, bird.y, bird.r*0.82, p.x, 0, p.w, topH) ||
+           circleRectOverlap(bird.x, bird.y, bird.r*0.82, p.x, bottomY, p.w, bottomH)){
+          endGame();
+        }
+      }
+    }
+
+    for(let i = state.particles.length -1; i>=0; i--){
+      const pt = state.particles[i];
+      pt.x += pt.vx; pt.y += pt.vy; pt.vy += 0.1; pt.life--;
+      if(pt.life <= 0) state.particles.splice(i,1);
+    }
+  }
+
+  function endGame(){
+    if(state.over) return;
+    state.over = true;
+    state.running = false;
+    if(state.score > best) best = state.score;
+    showGameOver();
+  }
+
+  function showGameOver(){
+    msgLayer.classList.remove('hidden');
+    msgLayer.innerHTML = `
+      <div class="panel">
+        <div class="label">هبطت!</div>
+        <div class="bignum">${state.score}</div>
+        <div class="sub" style="margin-bottom:6px;">أفضل نتيجة: ${best}</div>
+        <button id="retryBtn">حاول مرة ثانية</button>
+      </div>
+    `;
+    document.getElementById('retryBtn').addEventListener('click', () => {
+      msgLayer.classList.add('hidden');
+      resetGame();
+    });
+  }
+
+  function drawSky(){
+    const grad = ctx.createLinearGradient(0,0,0,H);
+    grad.addColorStop(0, '#0e1a3d');
+    grad.addColorStop(0.5, '#3a5c8c');
+    grad.addColorStop(0.78, '#e8945a');
+    grad.addColorStop(1, '#f2a65a');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0,0,W,H);
+
+    // sun/moon glow
+    const sunX = W*0.75, sunY = H*0.28, sunR = 34;
+    ctx.save();
+    ctx.globalAlpha = 0.9;
+    ctx.fillStyle = '#ffe1a8';
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, sunR, 0, Math.PI*2);
+    ctx.fill();
+    ctx.globalAlpha = 0.12;
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, sunR*1.9, 0, Math.PI*2);
+    ctx.fill();
+    ctx.restore();
+
+    // dunes silhouette
+    state.dunes.forEach((d, idx) => {
+      ctx.save();
+      ctx.globalAlpha = 0.35 + idx*0.25;
+      ctx.fillStyle = idx === 0 ? '#c9714a' : '#a8562f';
+      ctx.beginPath();
+      ctx.moveTo(0, H);
+      for(let x=0; x<=W; x+=24){
+        const yy = H*d.baseFrac - Math.sin((x + d.offset)*0.018)*d.amp;
+        ctx.lineTo(x, yy);
+      }
+      ctx.lineTo(W, H);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    });
+
+    // palm silhouettes in background
+    state.palms.forEach(p => {
+      ctx.save();
+      ctx.globalAlpha = 0.5;
+      ctx.fillStyle = '#5a3a26';
+      ctx.strokeStyle = '#5a3a26';
+      const baseY = H*0.86;
+      const trunkH = 60 * p.scale;
+      ctx.lineWidth = 5 * p.scale;
+      ctx.beginPath();
+      ctx.moveTo(p.x, baseY);
+      ctx.quadraticCurveTo(p.x + 8*p.scale, baseY - trunkH*0.6, p.x + 4*p.scale, baseY - trunkH);
+      ctx.stroke();
+      // leaves
+      const topX = p.x + 4*p.scale, topY = baseY - trunkH;
+      ctx.fillStyle = '#3d5c3a';
+      for(let a=0;a<5;a++){
+        const ang = -Math.PI/2 + (a-2)*0.5;
+        ctx.beginPath();
+        ctx.ellipse(topX + Math.cos(ang)*16*p.scale, topY + Math.sin(ang)*10*p.scale, 16*p.scale, 6*p.scale, ang, 0, Math.PI*2);
+        ctx.fill();
+      }
+      ctx.restore();
+    });
+  }
+
+  function drawPipes(){
+    state.pipes.forEach(p => {
+      const topH = p.gapY - p.gap/2;
+      const bottomY = p.gapY + p.gap/2;
+      const bottomH = H - bottomY;
+
+      ctx.save();
+      ctx.fillStyle = '#2f8f5b';
+      ctx.strokeStyle = '#1f6640';
+      ctx.lineWidth = 3;
+
+      // top pipe (palm trunk style column)
+      ctx.beginPath();
+      ctx.roundRect(p.x, 0, p.w, topH, [0,0,10,10]);
+      ctx.fill();
+      ctx.stroke();
+      // cap
+      ctx.fillStyle = '#256b45';
+      ctx.beginPath();
+      ctx.roundRect(p.x - 5, topH - 18, p.w + 10, 18, 6);
+      ctx.fill();
+      ctx.stroke();
+
+      // bottom pipe
+      ctx.fillStyle = '#2f8f5b';
+      ctx.beginPath();
+      ctx.roundRect(p.x, bottomY, p.w, bottomH, [10,10,0,0]);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#256b45';
+      ctx.beginPath();
+      ctx.roundRect(p.x - 5, bottomY, p.w + 10, 18, 6);
+      ctx.fill();
+      ctx.stroke();
+
+      // texture ridges
+      ctx.strokeStyle = 'rgba(31,102,64,0.5)';
+      ctx.lineWidth = 1.5;
+      for(let lx = p.x + 8; lx < p.x + p.w - 4; lx += 9){
+        ctx.beginPath();
+        ctx.moveTo(lx, 4);
+        ctx.lineTo(lx, topH - 20);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(lx, bottomY + 20);
+        ctx.lineTo(lx, H - bottomH < H ? bottomY + bottomH - 4 : H-4);
+        ctx.stroke();
+      }
+      ctx.restore();
+    });
+  }
+
+  function drawGroundStrip(){
+    ctx.save();
+    ctx.fillStyle = '#c9714a';
+    ctx.fillRect(0, H*0.92, W, H*0.08);
+    ctx.strokeStyle = 'rgba(255,246,232,0.2)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, H*0.92);
+    ctx.lineTo(W, H*0.92);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawBird(){
+    ctx.save();
+    ctx.translate(bird.x, bird.y);
+    ctx.rotate(bird.rot);
+
+    // body
+    ctx.fillStyle = '#ffce54';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, bird.r, bird.r*0.82, 0, 0, Math.PI*2);
+    ctx.fill();
+
+    // wing
+    const wingFlap = Math.sin(bird.flapPhase) * 8;
+    ctx.fillStyle = '#ff9f43';
+    ctx.beginPath();
+    ctx.ellipse(-2, 2 + wingFlap*0.3, bird.r*0.6, bird.r*0.4, -0.3, 0, Math.PI*2);
+    ctx.fill();
+
+    // eye
+    ctx.fillStyle = '#14203f';
+    ctx.beginPath();
+    ctx.arc(bird.r*0.4, -bird.r*0.15, 2.6, 0, Math.PI*2);
+    ctx.fill();
+
+    // beak
+    ctx.fillStyle = '#ff6b4a';
+    ctx.beginPath();
+    ctx.moveTo(bird.r*0.75, -2);
+    ctx.lineTo(bird.r*1.35, 1);
+    ctx.lineTo(bird.r*0.75, 5);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawParticles(){
+    ctx.save();
+    state.particles.forEach(p => {
+      ctx.globalAlpha = Math.max(p.life / p.maxLife, 0) * 0.7;
+      ctx.fillStyle = '#fff6e8';
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r, 0, Math.PI*2);
+      ctx.fill();
+    });
+    ctx.restore();
+  }
+
+  function loop(){
+    if(state.running){
+      update();
+    }
+    drawSky();
+    drawPipes();
+    drawGroundStrip();
+    drawBird();
+    drawParticles();
+    requestAnimationFrame(loop);
+  }
+
+  function handleInput(e){
+    if(e){ e.preventDefault && e.preventDefault(); }
+    if(!state.running) return;
+    flap();
+  }
+
+  canvas.addEventListener('pointerdown', handleInput, {passive:false});
+  window.addEventListener('keydown', (e) => {
+    if(e.code === 'Space' || e.code === 'ArrowUp'){
+      handleInput(e);
+    }
+  });
+
+  startBtn.addEventListener('click', () => {
+    msgLayer.classList.add('hidden');
+    resetGame();
+  });
+
+  resize();
+  initBackdrop();
+  resetBird();
+  loop();
+})();
+</script>
+</body>
+  </html>
